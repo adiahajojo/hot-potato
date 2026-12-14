@@ -1194,6 +1194,20 @@ h("td", { className: "mono" }, formatEther(entry.ethWon) + " ETH")
 { style: { margin: 0, fontSize: 13, color: "#94a3b8" } },
 "No completed detonations yet. Finish a round on Sepolia to claim the #1 survivor spot!"
 )
-)
-);
+,
+    h(
+      "footer",
+      {
+        style: {
+          marginTop: 32,
+          paddingTop: 16,
+          borderTop: "1px solid rgba(255,255,255,0.08)",
+          textAlign: "center",
+          fontSize: 12,
+          color: "#64748b",
+        },
+      },
+      "This project is not audited, endorsed or operated by Zama. Use at your own risk."
+    )
+  );
 }
