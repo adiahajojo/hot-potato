@@ -1110,91 +1110,91 @@ marginBottom: 22,
 "No room loaded. Create a new room above or load an existing Room ID to start."
 )),
 viewTab === "leaderboard" &&
-h(
-"section",
-{ className: "panel" },
-h(
-"div",
-{
-style: {
-display: "flex",
-justifyContent: "space-between",
-alignItems: "center",
-marginBottom: 14,
-},
-},
-h("h2", { className: "panel-title", style: { margin: 0 } }, "Onchain Survivor Leaderboard (Sepolia)"),
-h(
-"button",
-{
-className: "btn btn-secondary",
-style: { padding: "6px 12px", fontSize: 12 },
-onClick: () => setViewTab("arena"),
-},
-"Back to Arena"
-)
-),
-leaderboard.length > 0
-? h(
-"table",
-{ className: "leader-table" },
-h(
-"thead",
-null,
-h(
-"tr",
-null,
-h("th", null, "Rank"),
-h("th", null, "Player & Callsign"),
-h("th", null, "Rounds Survived"),
-h("th", null, "Blasted"),
-h("th", null, "Est. ETH Won")
-)
-),
-h(
-"tbody",
-null,
-leaderboard.map((entry, i) =>
-h(
-"tr",
-{ key: entry.address },
-h("td", { className: "mono", style: { fontWeight: 700 } }, "#" + (i + 1)),
-h(
-"td",
-null,
-h(
-"div",
-{ style: { display: "flex", alignItems: "center", gap: 10 } },
-renderAvatar(entry.address, 28),
-h(
-"div",
-null,
-h("div", { style: { fontWeight: 700 } }, displayName(entry.address)),
-h(
-"div",
-{ className: "mono", style: { fontSize: 11, color: "#94a3b8" } },
-shortAddr(entry.address)
-)
-)
-)
-),
-h(
-"td",
-{ className: "mono", style: { color: "#10b981", fontWeight: 700 } },
-entry.wins
-),
-h("td", { className: "mono", style: { color: "#ef4444" } }, entry.losses),
-h("td", { className: "mono" }, formatEther(entry.ethWon) + " ETH")
-)
-)
-)
-)
-: h(
-"p",
-{ style: { margin: 0, fontSize: 13, color: "#94a3b8" } },
-"No completed detonations yet. Finish a round on Sepolia to claim the #1 survivor spot!"
-)
-,
+      h(
+        "section",
+        { className: "panel" },
+        h(
+          "div",
+          {
+            style: {
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginBottom: 14,
+            },
+          },
+          h("h2", { className: "panel-title", style: { margin: 0 } }, "Onchain Survivor Leaderboard (Sepolia)"),
+          h(
+            "button",
+            {
+              className: "btn btn-secondary",
+              style: { padding: "6px 12px", fontSize: 12 },
+              onClick: () => setViewTab("arena"),
+            },
+            "Back to Arena"
+          )
+        ),
+        leaderboard.length > 0
+          ? h(
+              "table",
+              { className: "leader-table" },
+              h(
+                "thead",
+                null,
+                h(
+                  "tr",
+                  null,
+                  h("th", null, "Rank"),
+                  h("th", null, "Player & Callsign"),
+                  h("th", null, "Rounds Survived"),
+                  h("th", null, "Blasted"),
+                  h("th", null, "Est. ETH Won")
+                )
+              ),
+              h(
+                "tbody",
+                null,
+                leaderboard.map((entry, i) =>
+                  h(
+                    "tr",
+                    { key: entry.address },
+                    h("td", { className: "mono", style: { fontWeight: 700 } }, "#" + (i + 1)),
+                    h(
+                      "td",
+                      null,
+                      h(
+                        "div",
+                        { style: { display: "flex", alignItems: "center", gap: 10 } },
+                        renderAvatar(entry.address, 28),
+                        h(
+                          "div",
+                          null,
+                          h("div", { style: { fontWeight: 700 } }, displayName(entry.address)),
+                          h(
+                            "div",
+                            { className: "mono", style: { fontSize: 11, color: "#94a3b8" } },
+                            shortAddr(entry.address)
+                          )
+                        )
+                      )
+                    ),
+                    h(
+                      "td",
+                      { className: "mono", style: { color: "#10b981", fontWeight: 700 } },
+                      entry.wins
+                    ),
+                    h("td", { className: "mono", style: { color: "#ef4444" } }, entry.losses),
+                    h("td", { className: "mono" }, formatEther(entry.ethWon) + " ETH")
+                  )
+                )
+              )
+            )
+          : h(
+              "p",
+              { style: { margin: 0, fontSize: 13, color: "#94a3b8" } },
+              "No completed detonations yet. Finish a round on Sepolia to claim the #1 survivor spot!"
+            )
+      ),
     h(
       "footer",
       {
