@@ -330,20 +330,20 @@ contract.getRoomMeta(idToLoad),
 contract.getRoomStateDetails(idToLoad),
 ]);
 setRoom({
-id: meta[0],
-stakePerTurn: meta[1],
-pot: meta[2],
-maxPlayers: meta[3],
-passCount: meta[4],
-lastActionTime: meta[5],
-state: Number(meta[6]),
-creator: details[0],
-players: details[1],
-currentHolder: details[2],
-loser: details[3],
-pendingCheckHandle: details[4],
-encryptedFuseHandle: details[5],
-});
+        id: meta[0],
+        stakePerTurn: meta[1],
+        pot: meta[2],
+        maxPlayers: meta[3],
+        passCount: meta[4],
+        lastActionTime: meta[5],
+        state: Number(meta[6]),
+        creator: details[0],
+        players: details[1],
+        currentHolder: details[2],
+        loser: details[3],
+        pendingCheckHandle: details[4],
+        encryptedFuseHandle: details[5],
+      });
 } catch (err) {
 console.error("Fetch room error:", err);
 }
