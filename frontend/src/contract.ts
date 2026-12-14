@@ -12,5 +12,6 @@ export const HOT_POTATO_ABI = [
   "function resolveTurn(uint256 roomId, bool isExploded, bytes decryptionProof)",
   "function forceDetonate(uint256 roomId)",
   "function getRoomMeta(uint256 roomId) view returns (uint256 id, uint256 stakePerTurn, uint256 pot, uint256 maxPlayers, uint256 passCount, uint256 lastActionTime, uint8 state)",
-  "function getRoomStateDetails(uint256 roomId) view returns (address creator, address[] players, address currentHolder, address loser, bytes32 pendingCheckHandle, bytes32 encryptedFuseHandle)"
+  "function getRoomStateDetails(uint256 roomId) view returns (address creator, address[] players, address currentHolder, address loser, bytes32 pendingCheckHandle, bytes32 encryptedFuseHandle)",
+  "event BombExploded(uint256 indexed roomId, address indexed loser, uint256 potDistributed)"
 ];

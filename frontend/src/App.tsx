@@ -22,6 +22,13 @@ type RoomData = {
   encryptedFuseHandle: string;
 };
 
+type LeaderEntry = {
+  address: string;
+  wins: number;
+  losses: number;
+  ethWon: bigint;
+};
+
 const STATE_LABELS = [
   "Lobby Open",
   "Active Round",
@@ -29,9 +36,49 @@ const STATE_LABELS = [
   "Detonated",
 ];
 
+const ADJECTIVES = ["Shadow", "Turbo", "Cipher", "Neon", "Iron", "Solar", "Frost", "Viper"];
+const NOUNS = ["Fox", "Falcon", "Ghost", "Knight", "Spark", "Wolf", "Titan", "Pilot"];
+const AVATAR_COLORS = ["#facc15", "#38bdf8", "#a855f7", "#10b981", "#f97316", "#ec4899"];
+
 function shortAddr(addr: string) {
   if (!addr || addr === "0x0000000000000000000000000000000000000000") return "None";
   return addr.slice(0, 6) + "..." + addr.slice(-4);
+}
+
+function getPersona(addr: string) {
+  if (!addr || addr.length < 10) {
+    return { name: "Unknown", bg: "#334155", fg: "#facc15", pattern: 0 };
+  }
+  const b1 = parseInt(addr.slice(2, 4), 16) || 0;
+  const b2 = parseInt(addr.slice(4, 6), 16) || 0;
+  const b3 = parseInt(addr.slice(6, 8), 16) || 0;
+  return {
+    name: ADJECTIVES[b1 % ADJECTIVES.length] + " " + NOUNS[b2 % NOUNS.length],
+    bg: AVATAR_COLORS[b1 % AVATAR_COLORS.length],
+    fg: AVATAR_COLORS[(b2 + 2) % AVATAR_COLORS.length],
+    pattern: b3 % 3,
+  };
+}
+
+function renderAvatar(addr: string, size: number) {
+  const p = getPersona(addr);
+  return h(
+    "svg",
+    {
+      width: size,
+      height: size,
+      viewBox: "0 0 36 36",
+      style: { borderRadius: "50%", flexShrink: 0, background: "#0f172a", border: "1px solid rgba(255,255,255,0.14)" },
+    },
+    h("circle", { cx: "18", cy: "18", r: "16", fill: p.bg, opacity: "0.22" }),
+    h("circle", { cx: "18", cy: "13", r: "5.5", fill: p.bg }),
+    h("path", {
+      d: "M8 30 C8 23, 28 23, 28 30",
+      fill: p.fg,
+    }),
+    p.pattern === 1 &&
+      h("rect", { x: "11", y: "11", width: "14", height: "3", rx: "1.5", fill: "#090d16" })
+  );
 }
 
 function playTone(type: "tick" | "boom", muted: boolean) {
@@ -107,8 +154,12 @@ function renderBombGraphic(state: number, passCount: bigint) {
   return h(
     "svg",
     { width: 112, height: 112, viewBox: "0 0 120 120", className: animClass },
-    h("defs", null,
-      h("radialGradient", { id: "bombGrad", cx: "35%", cy: "35%", r: "65%" },
+    h(
+      "defs",
+      null,
+      h(
+        "radialGradient",
+        { id: "bombGrad", cx: "35%", cy: "35%", r: "65%" },
         h("stop", { offset: "0%", stopColor: "#334155" }),
         h("stop", { offset: "70%", stopColor: "#0f172a" }),
         h("stop", { offset: "100%", stopColor: "#020617" })
@@ -122,7 +173,14 @@ function renderBombGraphic(state: number, passCount: bigint) {
       fill: "none",
       strokeLinecap: "round",
     }),
-    h("circle", { cx: "60", cy: "72", r: "38", fill: "url(#bombGrad)", stroke: "#1e293b", strokeWidth: "2" }),
+    h("circle", {
+      cx: "60",
+      cy: "72",
+      r: "38",
+      fill: "url(#bombGrad)",
+      stroke: "#1e293b",
+      strokeWidth: "2",
+    }),
     h("circle", { cx: "46", cy: "56", r: "8", fill: "rgba(255,255,255,0.08)" }),
     (state === 1 || state === 2) &&
       h("circle", {
@@ -156,6 +214,7 @@ export default function App() {
   const [activeRoomId, setActiveRoomId] = useState<bigint>(1n);
   const [room, setRoom] = useState<RoomData | null>(null);
   const [nextRoomId, setNextRoomId] = useState<bigint>(1n);
+  const [leaderboard, setLeaderboard] = useState<LeaderEntry[]>([]);
 
   const [stakeInput, setStakeInput] = useState<string>("0.001");
   const [maxPlayersInput, setMaxPlayersInput] = useState<string>("2");
@@ -212,7 +271,7 @@ export default function App() {
     }
   };
 
-  const fetchRoom = useCallback(async (idToLoad: bigint) => {
+  const fetchRoomAndStats = useCallback(async (idToLoad: bigint) => {
     const eth = (window as any).ethereum;
     if (!eth) return;
     try {
@@ -221,97 +280,128 @@ export default function App() {
       const latestId: bigint = await contract.nextRoomId();
       setNextRoomId(latestId);
 
-      if (idToLoad < 1n || idToLoad >= latestId) {
-        setRoom(null);
-        return;
-      }
+      // Build live leaderboard from recent rooms onchain
+      const total = Number(latestId > 1n ? latestId - 1n : 0n);
+      const startRoom = Math.max(1, total - 15);
+      const statsMap: Record<string, LeaderEntry> = {};
 
-      const [meta, details] = await Promise.all([
-        contract.getRoomMeta(idToLoad),
-        contract.getRoomStateDetails(idToLoad),
-      ]);
+      for (let r = startRoom; r <= total; r++) {
+        try {
+          const [m, d] = await Promise.all([
+            contract.getRoomMeta(BigInt(r)),
+            contract.getRoomStateDetails(BigInt(r)),
+          ]);
+          const rState = Number(m[6]);
+          if (rState === 3) {
+            const players: string[] = d[1];
+            const loserAddr: string = d[3].toLowerCase();
+            const survivorCount = BigInt(Math.max(1, players.length - 1));
+            const totalStaked = m[1] * (BigInt(players.length) + m[4]);
+            const share = totalStaked / survivorCount;
 
-      setRoom({
-        id: meta[0],
-        stakePerTurn: meta[1],
-        pot: meta[2],
-        maxPlayers: meta[3],
-        passCount: meta[4],
-        lastActionTime: meta[5],
-        state: Number(meta[6]),
-        creator: details[0],
-        players: details[1],
-        currentHolder: details[2],
-        loser: details[3],
-        pendingCheckHandle: details[4],
-        encryptedFuseHandle: details[5],
-      });
-    } catch (err) {
-      console.error("Fetch room error:", err);
-    }
-  }, []);
+            for (const p of players) {
+              const key = p.toLowerCase();
+              if (!statsMap[key]) {
+                statsMap[key] = { address: p, wins: 0, losses: 0, ethWon: 0n };
+              }
+              if (key === loserAddr) {
+                statsMap[key].losses += 1;
+              } else {
+                statsMap[key].wins += 1;
+                statsMap[key].ethWon += share;
+              }
 
-  useEffect(() => {
-    fetchRoom(activeRoomId);
-    const timer = setInterval(() => fetchRoom(activeRoomId), 5000);
-    return () => clearInterval(timer);
-  }, [activeRoomId, fetchRoom]);
-
-  const handleCreateRoom = async () => {
-    if (!account) return;
-    setBusy(true);
-    try {
-      const provider = new BrowserProvider((window as any).ethereum);
-      const signer = await provider.getSigner();
-      const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
-      const stakeWei = parseEther(stakeInput);
-      const maxP = BigInt(maxPlayersInput);
-
-      setStatusMsg("Generating encrypted random fuse onchain...");
-      const expectedRoomId: bigint = await contract.nextRoomId();
-      const tx = await contract.createRoom(stakeWei, maxP, { value: stakeWei });
-      await tx.wait();
-
-      playTone("tick", muted);
-      setActiveRoomId(expectedRoomId);
-      setRoomIdInput(expectedRoomId.toString());
-      await fetchRoom(expectedRoomId);
-      setStatusMsg(
-        "Room #" + expectedRoomId.toString() + " live. Fuse length is encrypted onchain."
-      );
-    } catch (err: any) {
-      setStatusMsg("Create failed: " + (err?.reason || err?.message || String(err)));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleJoinRoom = async () => {
-    if (!account || !room) return;
-    setBusy(true);
-    try {
-      const provider = new BrowserProvider((window as any).ethereum);
-      const signer = await provider.getSigner();
-      const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
-
-      setStatusMsg("Joining room and matching pot stake...");
-      const tx = await contract.joinRoom(room.id, { value: room.stakePerTurn });
-      await tx.wait();
-      playTone("tick", muted);
-      await fetchRoom(room.id);
-      setStatusMsg("Joined Room #" + room.id.toString() + ".");
-    } catch (err: any) {
-      setStatusMsg("Join failed: " + (err?.reason || err?.message || String(err)));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleStartEarly = async () => {
-    if (!account || !room) return;
-    setBusy(true);
-    try {
-
+}
+}
+} catch {
+// Skip unreadable room
+}
+}
+const sortedLeaders = Object.values(statsMap).sort(
+(a, b) => b.wins - a.wins || Number(b.ethWon - a.ethWon)
+);
+setLeaderboard(sortedLeaders);
+if (idToLoad < 1n || idToLoad >= latestId) {
+setRoom(null);
+return;
+}
+const [meta, details] = await Promise.all([
+contract.getRoomMeta(idToLoad),
+contract.getRoomStateDetails(idToLoad),
+]);
+setRoom({
+id: meta[0],
+stakePerTurn: meta[1],
+pot: meta[2],
+maxPlayers: meta[3],
+passCount: meta[4],
+lastActionTime: meta[5],
+state: Number(meta[6]),
+creator: details[0],
+players: details[1],
+currentHolder: details[2],
+loser: details[3],
+pendingCheckHandle: details[4],
+encryptedFuseHandle: details[5],
+});
+} catch (err) {
+console.error("Fetch room error:", err);
+}
+}, []);
+useEffect(() => {
+fetchRoomAndStats(activeRoomId);
+const timer = setInterval(() => fetchRoomAndStats(activeRoomId), 6000);
+return () => clearInterval(timer);
+}, [activeRoomId, fetchRoomAndStats]);
+const handleCreateRoom = async () => {
+if (!account) return;
+setBusy(true);
+try {
+const provider = new BrowserProvider((window as any).ethereum);
+const signer = await provider.getSigner();
+const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
+const stakeWei = parseEther(stakeInput);
+const maxP = BigInt(maxPlayersInput);
+setStatusMsg("Generating encrypted random fuse onchain...");
+const expectedRoomId: bigint = await contract.nextRoomId();
+const tx = await contract.createRoom(stakeWei, maxP, { value: stakeWei });
+await tx.wait();
+playTone("tick", muted);
+setActiveRoomId(expectedRoomId);
+setRoomIdInput(expectedRoomId.toString());
+await fetchRoomAndStats(expectedRoomId);
+setStatusMsg(
+"Room #" + expectedRoomId.toString() + " live. Fuse length is encrypted onchain."
+);
+} catch (err: any) {
+setStatusMsg("Create failed: " + (err?.reason || err?.message || String(err)));
+} finally {
+setBusy(false);
+}
+};
+const handleJoinRoom = async () => {
+if (!account || !room) return;
+setBusy(true);
+try {
+const provider = new BrowserProvider((window as any).ethereum);
+const signer = await provider.getSigner();
+const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
+setStatusMsg("Joining room and matching pot stake...");
+const tx = await contract.joinRoom(room.id, { value: room.stakePerTurn });
+await tx.wait();
+playTone("tick", muted);
+await fetchRoomAndStats(room.id);
+setStatusMsg("Joined Room #" + room.id.toString() + ".");
+} catch (err: any) {
+setStatusMsg("Join failed: " + (err?.reason || err?.message || String(err)));
+} finally {
+setBusy(false);
+}
+};
+const handleStartEarly = async () => {
+if (!account || !room) return;
+setBusy(true);
+try {
 const provider = new BrowserProvider((window as any).ethereum);
 const signer = await provider.getSigner();
 const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
@@ -319,7 +409,7 @@ setStatusMsg("Starting round...");
 const tx = await contract.startGame(room.id);
 await tx.wait();
 playTone("tick", muted);
-await fetchRoom(room.id);
+await fetchRoomAndStats(room.id);
 setStatusMsg("Round active. Holder must pass the bomb before the fuse expires.");
 } catch (err: any) {
 setStatusMsg("Start failed: " + (err?.reason || err?.message || String(err)));
@@ -328,12 +418,18 @@ setBusy(false);
 }
 };
 const decryptAndResolve = async (targetRoomId: bigint, handle: string) => {
-if (!fheInstance) {
-setStatusMsg("Zama FHE Relayer not ready. Click Connect Wallet first.");
-return;
+let sdk = fheInstance;
+if (!sdk) {
+await initSDK();
+sdk = await createInstance({
+...SepoliaConfig,
+network: (window as any).ethereum,
+});
+setFheInstance(sdk);
+setFheReady(true);
 }
 setStatusMsg("Requesting public decryption from Zama KMS Relayer...");
-const decryptRes = await fheInstance.publicDecrypt([handle]);
+const decryptRes = await sdk.publicDecrypt([handle]);
 const isExploded = Boolean(decryptRes.clearValues[handle]);
 setStatusMsg(
 isExploded
@@ -349,7 +445,7 @@ isExploded,
 decryptRes.decryptionProof
 );
 await resolveTx.wait();
-await fetchRoom(targetRoomId);
+await fetchRoomAndStats(targetRoomId);
 if (isExploded) {
 playTone("boom", muted);
 setStatusMsg("Detonated! Survivors automatically split the ETH pot.");
@@ -370,8 +466,7 @@ const tx = await contract.passBomb(room.id, { value: room.stakePerTurn });
 await tx.wait();
 const updatedDetails = await contract.getRoomStateDetails(room.id);
 const checkHandle = updatedDetails[4];
-await fetchRoom(room.id);
-
+await fetchRoomAndStats(room.id);
 await decryptAndResolve(room.id, checkHandle);
 } catch (err: any) {
 setStatusMsg("Turn error: " + (err?.reason || err?.message || String(err)));
@@ -379,7 +474,6 @@ setStatusMsg("Turn error: " + (err?.reason || err?.message || String(err)));
 setBusy(false);
 }
 };
-
 const handleRetryResolve = async () => {
 if (!account || !room) return;
 setBusy(true);
@@ -391,7 +485,6 @@ setStatusMsg("Verification failed: " + (err?.reason || err?.message || String(er
 setBusy(false);
 }
 };
-
 const isHolder = Boolean(
 room && account && room.currentHolder.toLowerCase() === account.toLowerCase()
 );
@@ -399,7 +492,6 @@ const isJoined = Boolean(
 room && account && room.players.some((p) => p.toLowerCase() === account.toLowerCase())
 );
 const totalRooms = nextRoomId > 1n ? Number(nextRoomId - 1n) : 0;
-
 return h(
 "div",
 { className: "shell" },
@@ -442,7 +534,44 @@ fheReady ? "Relayer Ready" : "Relayer Idle"
 h(
 "button",
 { className: "btn", onClick: connectWallet },
-account ? shortAddr(account) : "Connect Wallet"
+account ? getPersona(account).name + " (" + shortAddr(account) + ")" : "Connect Wallet"
+)
+)
+),
+h(
+"div",
+{ className: "rules-strip" },
+h(
+"div",
+{ className: "rule-card" },
+h("span", { className: "rule-num" }, "STEP 1"),
+h("div", { style: { fontWeight: 700, fontSize: 13 } }, "Encrypted Fuse RNG"),
+h(
+"div",
+{ style: { fontSize: 12, color: "#94a3b8", marginTop: 4 } },
+"Contract picks 2-9 passes inside FHE. Nobody can spy on Etherscan."
+)
+),
+h(
+"div",
+{ className: "rule-card" },
+h("span", { className: "rule-num" }, "STEP 2"),
+h("div", { style: { fontWeight: 700, fontSize: 13 } }, "Pass & Grow the Pot"),
+h(
+"div",
+{ style: { fontSize: 12, color: "#94a3b8", marginTop: 4 } },
+"Each pass adds ETH to the prize pool and counts down the hidden fuse."
+)
+),
+h(
+"div",
+{ className: "rule-card" },
+h("span", { className: "rule-num" }, "STEP 3"),
+h("div", { style: { fontWeight: 700, fontSize: 13 } }, "Survive the Blast"),
+h(
+"div",
+{ style: { fontSize: 12, color: "#94a3b8", marginTop: 4 } },
+"When the fuse hits 0, the holder blows up and survivors split the pot."
 )
 )
 ),
@@ -591,9 +720,10 @@ room
 ? h(
 "main",
 {
-className: "panel",
+className: room.state === 3 ? "panel shake-once" : "panel",
 style: {
 borderColor: room.state === 3 ? "rgba(239, 68, 68, 0.55)" : undefined,
+marginBottom: 22,
 },
 },
 h(
@@ -605,7 +735,10 @@ null,
 h(
 "div",
 { className: "mono", style: { fontSize: 12, color: "#94a3b8" } },
-"ROOM #" + room.id.toString() + " • " + STATE_LABELS[room.state].toUpperCase()
+"ROOM #" +
+room.id.toString() +
+" • " +
+STATE_LABELS[room.state].toUpperCase()
 ),
 h(
 "h2",
@@ -618,10 +751,18 @@ color: room.state === 3 ? "#ef4444" : "#f8fafc",
 },
 },
 room.state === 3
-? "Bomb Detonated on " + shortAddr(room.loser)
+? "Detonated on " +
+getPersona(room.loser).name +
+" (" +
+shortAddr(room.loser) +
+")"
 : room.state === 0
 ? "Waiting for Players to Join"
-: "Hot Seat: " + shortAddr(room.currentHolder)
+: "Hot Seat: " +
+getPersona(room.currentHolder).name +
+" (" +
+shortAddr(room.currentHolder) +
+")"
 )
 ),
 h(
@@ -629,12 +770,22 @@ h(
 { className: "pot-box" },
 h(
 "div",
-{ style: { fontSize: 11, fontWeight: 700, color: "#6ee7b7", letterSpacing: "0.06em" } },
+{
+style: {
+fontSize: 11,
+fontWeight: 700,
+color: "#6ee7b7",
+letterSpacing: "0.06em",
+},
+},
 "PRIZE POOL"
 ),
 h(
 "div",
-{ className: "mono", style: { fontSize: 24, fontWeight: 800, color: "#10b981" } },
+{
+className: "mono",
+style: { fontSize: 24, fontWeight: 800, color: "#10b981" },
+},
 formatEther(room.pot) + " ETH"
 )
 )
@@ -653,7 +804,11 @@ h(
 "span",
 null,
 "Passes Survived: ",
-h("strong", { className: "mono", style: { color: "#fff" } }, room.passCount.toString())
+h(
+"strong",
+{ className: "mono", style: { color: "#fff" } },
+room.passCount.toString()
+)
 ),
 h("span", { style: { color: "#334155" } }, "|"),
 h(
@@ -662,8 +817,11 @@ null,
 "Fuse Remaining: ",
 h(
 "strong",
-{ className: "mono", style: { color: room.state === 3 ? "#ef4444" : "#facc15" } },
-room.state === 3 ? "0 (DETONATED)" : "ENCRYPTED [2..9]"
+{
+className: "mono",
+style: { color: room.state === 3 ? "#ef4444" : "#facc15" },
+},
+room.state === 3 ? "0 (DETONATED)" : "ENCRYPTED"
 )
 )
 )
@@ -704,12 +862,17 @@ null,
 h(
 "h3",
 { className: "panel-title" },
-"Players (" + room.players.length + " / " + room.maxPlayers.toString() + ")"
+"Players in Circle (" +
+room.players.length +
+" / " +
+room.maxPlayers.toString() +
+")"
 ),
 h(
 "div",
 { className: "player-grid" },
-room.players.map((p, idx) => {
+room.players.map((p) => {
+const persona = getPersona(p);
 const active =
 room.state !== 3 &&
 p.toLowerCase() === room.currentHolder.toLowerCase();
@@ -718,21 +881,34 @@ room.state === 3 && p.toLowerCase() === room.loser.toLowerCase();
 const seatClass =
 "player-seat" +
 (isLoser ? " seat-loser" : active ? " seat-holder" : "");
-
 return h(
 "div",
 { key: p, className: seatClass },
-h("span", { className: "mono" }, "#" + (idx + 1) + " " + shortAddr(p)),
+h(
+"div",
+{ style: { display: "flex", alignItems: "center", gap: 10 } },
+renderAvatar(p, 32),
+h(
+"div",
+null,
+h("div", { style: { fontSize: 13, fontWeight: 700 } }, persona.name),
+h(
+"div",
+{ className: "mono", style: { fontSize: 11, color: "#94a3b8" } },
+shortAddr(p)
+)
+)
+),
 h(
 "span",
 {
 style: {
 fontSize: 11,
-fontWeight: 700,
+fontWeight: 800,
 color: isLoser ? "#ef4444" : active ? "#facc15" : "#64748b",
 },
 },
-isLoser ? "ELIMINATED" : active ? "HOLDING" : "SAFE"
+isLoser ? "BLASTED" : active ? "HOLDING" : "SAFE"
 )
 );
 })
@@ -771,20 +947,87 @@ h(
 "div",
 { className: "handle-row" },
 h("span", null, "Encrypted Fuse (euint8)"),
-h("span", { className: "mono", style: { color: "#cbd5e1", wordBreak: "break-all" } }, room.encryptedFuseHandle)
+h(
+"span",
+{ className: "mono", style: { color: "#cbd5e1", wordBreak: "break-all" } },
+room.encryptedFuseHandle
+)
 ),
 h(
 "div",
 { className: "handle-row", style: { borderBottom: "none" } },
 h("span", null, "Last Explosion Check (ebool)"),
-h("span", { className: "mono", style: { color: "#cbd5e1", wordBreak: "break-all" } }, room.pendingCheckHandle)
+h(
+"span",
+{ className: "mono", style: { color: "#cbd5e1", wordBreak: "break-all" } },
+room.pendingCheckHandle
+)
 )
 )
 )
 : h(
 "div",
-{ className: "panel", style: { textAlign: "center", color: "#94a3b8", padding: "40px 20px" } },
+{
+className: "panel",
+style: { textAlign: "center", color: "#94a3b8", padding: "36px 20px", marginBottom: 22 },
+},
 "No room loaded. Create a new room above or load an existing Room ID to start."
+),
+h(
+"section",
+{ className: "panel" },
+h("h2", { className: "panel-title" }, "Onchain Survivor Leaderboard (Sepolia)"),
+leaderboard.length > 0
+? h(
+"table",
+{ className: "leader-table" },
+h(
+"thead",
+null,
+h(
+"tr",
+null,
+h("th", null, "Rank"),
+h("th", null, "Player"),
+h("th", null, "Rounds Survived"),
+h("th", null, "Blasted"),
+h("th", null, "Est. ETH Won")
+)
+),
+h(
+"tbody",
+null,
+leaderboard.map((entry, i) =>
+h(
+"tr",
+{ key: entry.address },
+h("td", { className: "mono", style: { fontWeight: 700 } }, "#" + (i + 1)),
+h(
+"td",
+null,
+h(
+"div",
+{ style: { display: "flex", alignItems: "center", gap: 10 } },
+renderAvatar(entry.address, 26),
+h(
+"span",
+{ style: { fontWeight: 600 } },
+getPersona(entry.address).name + " (" + shortAddr(entry.address) + ")"
+)
+)
+),
+h("td", { className: "mono", style: { color: "#10b981", fontWeight: 700 } }, entry.wins),
+h("td", { className: "mono", style: { color: "#ef4444" } }, entry.losses),
+h("td", { className: "mono" }, formatEther(entry.ethWon) + " ETH")
+)
+)
+)
+)
+: h(
+"p",
+{ style: { margin: 0, fontSize: 13, color: "#94a3b8" } },
+"No completed detonations yet. Finish a round on Sepolia to claim the #1 survivor spot!"
+)
 )
 );
 }
