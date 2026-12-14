@@ -374,20 +374,20 @@ setRoom(null);
 return;
 }
 setRoom({
-id: currentRoomMeta[0],
-stakePerTurn: currentRoomMeta[1],
-pot: currentRoomMeta[2],
-maxPlayers: currentRoomMeta[3],
-passCount: currentRoomMeta[4],
-lastActionTime: currentRoomMeta[5],
-state: Number(currentRoomMeta[6]),
-creator: currentRoomDetails[0],
-players: currentRoomDetails[1],
-currentHolder: currentRoomDetails[2],
-loser: currentRoomDetails[3],
-pendingCheckHandle: currentRoomDetails[4],
-encryptedFuseHandle: currentRoomDetails[5],
-});
+      id: currentRoomMeta[0],
+      stakePerTurn: currentRoomMeta[1],
+      pot: currentRoomMeta[2],
+      maxPlayers: currentRoomMeta[3],
+      passCount: currentRoomMeta[4],
+      lastActionTime: currentRoomMeta[5],
+      state: Number(currentRoomMeta[6]),
+      creator: currentRoomDetails[0],
+      players: currentRoomDetails[1],
+      currentHolder: currentRoomDetails[2],
+      loser: currentRoomDetails[3],
+      pendingCheckHandle: currentRoomDetails[4],
+      encryptedFuseHandle: currentRoomDetails[5],
+    });
 } catch (err) {
 console.error("Fetch room error:", err);
 }
