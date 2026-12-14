@@ -1,10 +1,12 @@
-export const CONTRACT_ADDRESS = "0x427Cc70D1d096F2B3d484101F0E29C97F53b2Ce1";
+export const CONTRACT_ADDRESS = "0xDb725483bF4Ae5977b17ee69e4BfC80f552d7E34";
 export const SEPOLIA_CHAIN_ID = 11155111;
 
 export const HOT_POTATO_ABI = [
   "function nextRoomId() view returns (uint256)",
   "function TURN_TIMEOUT() view returns (uint256)",
   "function hasJoined(uint256, address) view returns (bool)",
+  "function usernames(address) view returns (string)",
+  "function setUsername(string name)",
   "function createRoom(uint256 stakePerTurn, uint256 maxPlayers) payable returns (uint256 roomId)",
   "function joinRoom(uint256 roomId) payable",
   "function startGame(uint256 roomId)",

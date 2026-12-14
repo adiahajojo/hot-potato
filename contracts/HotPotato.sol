@@ -35,7 +35,9 @@ contract HotPotato is ZamaEthereumConfig {
 
     mapping(uint256 => Room) private _rooms;
     mapping(uint256 => mapping(address => bool)) public hasJoined;
+    mapping(address => string) public usernames;
 
+    event UsernameSet(address indexed player, string username);
     event RoomCreated(uint256 indexed roomId, address indexed creator, uint256 stakePerTurn, uint256 maxPlayers);
     event PlayerJoined(uint256 indexed roomId, address indexed player);
     event BombPassed(uint256 indexed roomId, address indexed from, address indexed to, uint256 passCount, bytes32 checkHandle);
@@ -52,9 +54,17 @@ contract HotPotato is ZamaEthereumConfig {
     error TimeoutNotReached();
     error TransferFailed();
 
-    /// @notice Creates a new Hot Potato room with an encrypted random fuse between 2 and 9 passes.
+    /// @notice Allows any player to register a public display name visible to all players.
+    function setUsername(string calldata name) external {
+        bytes memory b = bytes(name);
+        if (b.length == 0 || b.length > 20) revert InvalidParams();
+        usernames[msg.sender] = name;
+        emit UsernameSet(msg.sender, name);
+    }
+
+    /// @notice Creates a new Hot Potato room (2 to 10 players) with an encrypted random fuse.
     function createRoom(uint256 stakePerTurn, uint256 maxPlayers) external payable returns (uint256 roomId) {
-        if (stakePerTurn == 0 || maxPlayers < 2 || maxPlayers > 6) revert InvalidParams();
+        if (stakePerTurn == 0 || maxPlayers < 2 || maxPlayers > 10) revert InvalidParams();
         if (msg.value != stakePerTurn) revert WrongStake();
 
         roomId = nextRoomId++;
@@ -68,9 +78,10 @@ contract HotPotato is ZamaEthereumConfig {
         room.state = RoomState.Waiting;
         room.lastActionTime = block.timestamp;
 
-        // Generate encrypted fuse in range [2, 9] using power-of-2 bound 8
+        // Generate encrypted fuse: 2..9 for small rooms, or maxPlayers..(maxPlayers+7) for larger rooms
+        uint8 baseOffset = maxPlayers > 3 ? uint8(maxPlayers) : 2;
         euint8 randOffset = FHE.randEuint8(8);
-        euint8 fuse = FHE.add(randOffset, 2);
+        euint8 fuse = FHE.add(randOffset, baseOffset);
         FHE.allowThis(fuse);
         room.encryptedFuse = fuse;
 
@@ -94,7 +105,6 @@ contract HotPotato is ZamaEthereumConfig {
 
         emit PlayerJoined(roomId, msg.sender);
 
-        // Auto-start when room hits maxPlayers
         if (room.players.length == room.maxPlayers) {
             room.state = RoomState.Active;
             room.lastActionTime = block.timestamp;
@@ -122,14 +132,12 @@ contract HotPotato is ZamaEthereumConfig {
         room.passCount += 1;
         room.lastActionTime = block.timestamp;
 
-        // Subtract 1 from encrypted fuse safely (saturate at 0)
         ebool isZero = FHE.le(room.encryptedFuse, 1);
         euint8 decremented = FHE.sub(room.encryptedFuse, 1);
         euint8 nextFuse = FHE.select(isZero, FHE.asEuint8(0), decremented);
         FHE.allowThis(nextFuse);
         room.encryptedFuse = nextFuse;
 
-        // Check if fuse reached 0 and mark result publicly decryptable for gateway reveal
         ebool exploded = FHE.eq(nextFuse, 0);
         FHE.allowThis(exploded);
         FHE.makePubliclyDecryptable(exploded);
@@ -258,7 +266,8 @@ contract HotPotato is ZamaEthereumConfig {
             holder,
             room.loser,
             FHE.toBytes32(room.pendingExplosionCheck),
-            FHE.toBytes32(room.encryptedFuse)
-        );
-    }
+
+FHE.toBytes32(room.encryptedFuse)
+);
+}
 }

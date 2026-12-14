@@ -239,12 +239,31 @@ export default function App() {
     const saved = nickMap[addr.toLowerCase()];
     return saved && saved.trim() ? saved.trim() : getPersona(addr).name;
   };
-  const handleEditNick = () => {
+  const handleEditNick = async () => {
     if (!account) return;
     const current = displayName(account);
-    const next = window.prompt("Enter your player callsign / username:", current);
+    const next = window.prompt("Set your onchain player name (max 20 chars, visible to all):", current);
     if (next !== null && next.trim()) {
-      const updated = { ...nickMap, [account.toLowerCase()]: next.trim().slice(0, 18) };
+      const cleanName = next.trim().slice(0, 20);
+      setBusy(true);
+      try {
+        const provider = new BrowserProvider((window as any).ethereum);
+        const signer = await provider.getSigner();
+        const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
+        setStatusMsg("Saving onchain username \"" + cleanName + "\"..");
+        const tx = await contract.setUsername(cleanName);
+        await tx.wait();
+        const updated = { ...nickMap, [account.toLowerCase()]: cleanName };
+        setNickMap(updated);
+        try { localStorage.setItem("hp_nicks", JSON.stringify(updated)); } catch {}
+        setStatusMsg("Username updated onchain to " + cleanName + "!");
+      } catch (err: any) {
+        setStatusMsg("Name update failed: " + (err?.reason || err?.message || String(err)));
+      } finally {
+        setBusy(false);
+      }
+    }
+  };
       setNickMap(updated);
       try { localStorage.setItem("hp_nicks", JSON.stringify(updated)); } catch {}
     }
@@ -341,7 +360,30 @@ export default function App() {
 // Skip unreadable room
 }
 }
-const sortedLeaders = Object.values(statsMap).sort(
+const allAddresses = new Set<string>(Object.keys(statsMap));
+      if (account) allAddresses.add(account.toLowerCase());
+      if (idToLoad >= 1n && idToLoad < latestId) {
+        try {
+          const dNow = await contract.getRoomStateDetails(idToLoad);
+          for (const p of dNow[1]) allAddresses.add(p.toLowerCase());
+        } catch {}
+      }
+      const fetchedNames: Record<string, string> = {};
+      await Promise.all(
+        Array.from(allAddresses).map(async (addr) => {
+          try {
+            const onchainName: string = await contract.usernames(addr);
+            if (onchainName && onchainName.trim()) {
+              fetchedNames[addr] = onchainName.trim();
+            }
+          } catch {}
+        })
+      );
+      if (Object.keys(fetchedNames).length > 0) {
+        setNickMap((prev) => ({ ...prev, ...fetchedNames }));
+      }
+
+      const sortedLeaders = Object.values(statsMap).sort(
 (a, b) => b.wins - a.wins || Number(b.ethWon - a.ethWon)
 );
 setLeaderboard(sortedLeaders);
@@ -682,12 +724,12 @@ onChange: (e: any) => setStakeInput(e.target.value),
 h(
 "div",
 null,
-h("label", { className: "field-label" }, "Max Players (2 to 6)"),
+h("label", { className: "field-label" }, "Max Players (2 to 10)"),
 h("input", {
 className: "input mono",
 type: "number",
 min: 2,
-max: 6,
+max: 10,
 value: maxPlayersInput,
 onChange: (e: any) => setMaxPlayersInput(e.target.value),
 })

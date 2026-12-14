@@ -7,7 +7,7 @@ A confidential multiplayer pass-the-bomb game built on the Zama Protocol (FHEVM)
 - **Live App:** https://hot-potato-theta.vercel.app
 
 - **Network:** Ethereum Sepolia Testnet (`chainId: 11155111`)
-- **Contract Address:** `0x427Cc70D1d096F2B3d484101F0E29C97F53b2Ce1`
+- **Contract Address:** `0xDb725483bF4Ae5977b17ee69e4BfC80f552d7E34`
 
 ## Why Confidentiality Matters
 
