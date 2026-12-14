@@ -223,8 +223,32 @@ export default function App() {
   );
   const [busy, setBusy] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(false);
+  const [viewTab, setViewTab] = useState<"arena" | "leaderboard">("arena");
+  const [nickMap, setNickMap] = useState<Record<string, string>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("hp_nicks") || "{}");
+    } catch {
+      return {};
+    }
+  });
 
   const explorerBase = "https://sepolia." + "etherscan.io/address/" + CONTRACT_ADDRESS;
+  const faucetUrl = "https://cloud.google." + "com/application/web3/faucet/ethereum/sepolia";
+  const displayName = (addr: string) => {
+    if (!addr) return "Unknown";
+    const saved = nickMap[addr.toLowerCase()];
+    return saved && saved.trim() ? saved.trim() : getPersona(addr).name;
+  };
+  const handleEditNick = () => {
+    if (!account) return;
+    const current = displayName(account);
+    const next = window.prompt("Enter your player callsign / username:", current);
+    if (next !== null && next.trim()) {
+      const updated = { ...nickMap, [account.toLowerCase()]: next.trim().slice(0, 18) };
+      setNickMap(updated);
+      try { localStorage.setItem("hp_nicks", JSON.stringify(updated)); } catch {}
+    }
+  };
 
   const initZama = useCallback(async () => {
     try {
@@ -514,30 +538,71 @@ h(
 )
 ),
 h(
-"div",
-{ className: "pill-group" },
-h(
-"button",
-{
-className: "btn btn-secondary",
-style: { padding: "7px 12px", fontSize: 12 },
-onClick: () => setMuted(!muted),
-},
-muted ? "Audio: Off" : "Audio: On"
-),
-h(
-"span",
-{ className: "status-pill" },
-h("span", { className: fheReady ? "dot dot-green" : "dot dot-amber" }),
-fheReady ? "Relayer Ready" : "Relayer Idle"
-),
-h(
-"button",
-{ className: "btn", onClick: connectWallet },
-account ? getPersona(account).name + " (" + shortAddr(account) + ")" : "Connect Wallet"
-)
-)
-),
+        "div",
+        { className: "pill-group" },
+        h(
+          "div",
+          { className: "nav-tabs" },
+          h(
+            "button",
+            {
+              className: viewTab === "arena" ? "nav-tab nav-tab-active" : "nav-tab",
+              onClick: () => setViewTab("arena"),
+            },
+            "Arena"
+          ),
+          h(
+            "button",
+            {
+              className: viewTab === "leaderboard" ? "nav-tab nav-tab-active" : "nav-tab",
+              onClick: () => setViewTab("leaderboard"),
+            },
+            "Leaderboard (" + leaderboard.length + ")"
+          )
+        ),
+        h(
+          "a",
+          {
+            href: faucetUrl,
+            target: "_blank",
+            rel: "noreferrer",
+            className: "faucet-link",
+          },
+          "Get Sepolia ETH ↗"
+        ),
+        h(
+          "button",
+          {
+            className: "btn btn-secondary",
+            style: { padding: "7px 12px", fontSize: 12 },
+            onClick: () => setMuted(!muted),
+          },
+          muted ? "Audio: Off" : "Audio: On"
+        ),
+        h(
+          "span",
+          { className: "status-pill" },
+          h("span", { className: fheReady ? "dot dot-green" : "dot dot-amber" }),
+          fheReady ? "Relayer Ready" : "Relayer Idle"
+        ),
+        account &&
+          h(
+            "button",
+            {
+              className: "btn btn-secondary",
+              style: { padding: "7px 12px", fontSize: 12 },
+              onClick: handleEditNick,
+              title: "Set custom player username",
+            },
+            "Edit Name"
+          ),
+        h(
+          "button",
+          { className: "btn", onClick: connectWallet },
+          account ? displayName(account) + " (" + shortAddr(account) + ")" : "Connect Wallet"
+        )
+      )
+    ),
 h(
 "div",
 { className: "rules-strip" },
@@ -549,7 +614,7 @@ h("div", { style: { fontWeight: 700, fontSize: 13 } }, "Encrypted Fuse RNG"),
 h(
 "div",
 { style: { fontSize: 12, color: "#94a3b8", marginTop: 4 } },
-"Contract picks 2-9 passes inside FHE. Nobody can spy on Etherscan."
+"Need gas? Grab free Sepolia ETH from the faucet above. Contract picks 2-9 secret passes."
 )
 ),
 h(
@@ -596,9 +661,7 @@ style: { color: "#38bdf8", fontSize: 12, textDecoration: "none" },
 shortAddr(CONTRACT_ADDRESS) + " ↗"
 )
 ),
-h(
-"div",
-{ className: "lobby-grid" },
+viewTab === "arena" && h("div", { className: "lobby-grid" },
 h(
 "section",
 { className: "panel" },
@@ -716,8 +779,7 @@ room.maxPlayers.toString() +
 )
 )
 ),
-room
-? h(
+viewTab === "arena" ? (room ? h(
 "main",
 {
 className: room.state === 3 ? "panel shake-once" : "panel",
@@ -752,14 +814,14 @@ color: room.state === 3 ? "#ef4444" : "#f8fafc",
 },
 room.state === 3
 ? "Detonated on " +
-getPersona(room.loser).name +
+displayName(room.loser) +
 " (" +
 shortAddr(room.loser) +
 ")"
 : room.state === 0
 ? "Waiting for Players to Join"
 : "Hot Seat: " +
-getPersona(room.currentHolder).name +
+displayName(room.currentHolder) +
 " (" +
 shortAddr(room.currentHolder) +
 ")"
@@ -891,7 +953,7 @@ renderAvatar(p, 32),
 h(
 "div",
 null,
-h("div", { style: { fontSize: 13, fontWeight: 700 } }, persona.name),
+h("div", { style: { fontSize: 13, fontWeight: 700 } }, displayName(p)),
 h(
 "div",
 { className: "mono", style: { fontSize: 11, color: "#94a3b8" } },
@@ -971,8 +1033,7 @@ room.pendingCheckHandle
 className: "panel",
 style: { textAlign: "center", color: "#94a3b8", padding: "36px 20px", marginBottom: 22 },
 },
-"No room loaded. Create a new room above or load an existing Room ID to start."
-),
+"No room loaded. Create a new room above or load an existing Room ID to start.")) : null,
 h(
 "section",
 { className: "panel" },
@@ -1012,7 +1073,7 @@ renderAvatar(entry.address, 26),
 h(
 "span",
 { style: { fontWeight: 600 } },
-getPersona(entry.address).name + " (" + shortAddr(entry.address) + ")"
+displayName(entry.address) + " (" + shortAddr(entry.address) + ")"
 )
 )
 ),
