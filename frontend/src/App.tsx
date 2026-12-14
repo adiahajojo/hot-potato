@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
 import { initSDK, createInstance, SepoliaConfig } from "@zama-fhe/relayer-sdk/web";
 import { CONTRACT_ADDRESS, HOT_POTATO_ABI, SEPOLIA_CHAIN_ID } from "./contract";
+import { soundEngine } from "./sound";
 import "./styles.css";
 
 const h = React.createElement;
@@ -68,50 +69,19 @@ function renderAvatar(addr: string, size: number) {
       width: size,
       height: size,
       viewBox: "0 0 36 36",
-      style: { borderRadius: "50%", flexShrink: 0, background: "#0f172a", border: "1px solid rgba(255,255,255,0.14)" },
+      style: {
+        borderRadius: "50%",
+        flexShrink: 0,
+        background: "#0f172a",
+        border: "1px solid rgba(255,255,255,0.14)",
+      },
     },
     h("circle", { cx: "18", cy: "18", r: "16", fill: p.bg, opacity: "0.22" }),
     h("circle", { cx: "18", cy: "13", r: "5.5", fill: p.bg }),
-    h("path", {
-      d: "M8 30 C8 23, 28 23, 28 30",
-      fill: p.fg,
-    }),
+    h("path", { d: "M8 30 C8 23, 28 23, 28 30", fill: p.fg }),
     p.pattern === 1 &&
       h("rect", { x: "11", y: "11", width: "14", height: "3", rx: "1.5", fill: "#090d16" })
   );
-}
-
-function playTone(type: "tick" | "boom", muted: boolean) {
-  if (muted || typeof window === "undefined") return;
-  try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    if (type === "tick") {
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(620, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(220, ctx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.18, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.13);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.14);
-    } else {
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(140, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(32, ctx.currentTime + 0.65);
-      gain.gain.setValueAtTime(0.35, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.68);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.7);
-    }
-  } catch {
-    // Ignore audio context restrictions
-  }
 }
 
 function renderBombGraphic(state: number, passCount: bigint) {
@@ -222,7 +192,9 @@ export default function App() {
     "Connect MetaMask on Sepolia to create or join an encrypted room."
   );
   const [busy, setBusy] = useState<boolean>(false);
-  const [muted, setMuted] = useState<boolean>(false);
+  const [sfxMuted, setSfxMuted] = useState<boolean>(false);
+  const [bgmOn, setBgmOn] = useState<boolean>(false);
+  const [volume, setVolume] = useState<number>(50);
   const [viewTab, setViewTab] = useState<"arena" | "leaderboard">("arena");
   const [nickMap, setNickMap] = useState<Record<string, string>>(() => {
     try {
@@ -232,188 +204,196 @@ export default function App() {
     }
   });
 
-  const explorerBase = "https://sepolia." + "etherscan.io/address/" + CONTRACT_ADDRESS;
-  const faucetUrl = "https://cloud.google." + "com/application/web3/faucet/ethereum/sepolia";
-  const displayName = (addr: string) => {
-    if (!addr) return "Unknown";
-    const saved = nickMap[addr.toLowerCase()];
-    return saved && saved.trim() ? saved.trim() : getPersona(addr).name;
-  };
-  const handleEditNick = async () => {
-    if (!account) return;
-    const current = displayName(account);
-    const next = window.prompt("Set your onchain player name (max 20 chars, visible to all):", current);
-    if (next !== null && next.trim()) {
-      const cleanName = next.trim().slice(0, 20);
-      setBusy(true);
-      try {
-        const provider = new BrowserProvider((window as any).ethereum);
-        const signer = await provider.getSigner();
-        const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
-        setStatusMsg("Saving onchain username \"" + cleanName + "\"..");
-        const tx = await contract.setUsername(cleanName);
-        await tx.wait();
-        const updated = { ...nickMap, [account.toLowerCase()]: cleanName };
-        setNickMap(updated);
-        try { localStorage.setItem("hp_nicks", JSON.stringify(updated)); } catch {}
-        setStatusMsg("Username updated onchain to " + cleanName + "!");
-      } catch (err: any) {
-        setStatusMsg("Name update failed: " + (err?.reason || err?.message || String(err)));
-      } finally {
-        setBusy(false);
-      }
-    }
-  };
-      setNickMap(updated);
-      try { localStorage.setItem("hp_nicks", JSON.stringify(updated)); } catch {}
-    }
-  };
 
-  const initZama = useCallback(async () => {
-    try {
-      await initSDK();
-      const instance = await createInstance({
-        ...SepoliaConfig,
-        network: (window as any).ethereum,
-      });
-      setFheInstance(instance);
-      setFheReady(true);
-    } catch (err: any) {
-      console.error("FHE init error:", err);
-      setStatusMsg("FHE SDK init warning: " + (err?.message || String(err)));
-    }
-  }, []);
-
-  const connectWallet = async () => {
-    const eth = (window as any).ethereum;
-    if (!eth) {
-      setStatusMsg("MetaMask not detected. Please install a Web3 wallet.");
-      return;
-    }
-    try {
-      const provider = new BrowserProvider(eth);
-      const accounts = await provider.send("eth_requestAccounts", []);
-      const network = await provider.getNetwork();
-      if (Number(network.chainId) !== SEPOLIA_CHAIN_ID) {
-        try {
-          await eth.request({
-            method: "wallet_switchEthereumChain",
-            params: [{ chainId: "0xaa36a7" }],
-          });
-        } catch {
-          setStatusMsg("Please switch your wallet network to Ethereum Sepolia.");
-          return;
-        }
-      }
-      setAccount(accounts[0]);
-      setStatusMsg("Wallet connected. Initializing Zama FHEVM Relayer...");
-      await initZama();
-      setStatusMsg("Relayer online. Create a room or load an active match.");
-    } catch (err: any) {
-      setStatusMsg("Connection error: " + (err?.message || String(err)));
-    }
-  };
-
-  const fetchRoomAndStats = useCallback(async (idToLoad: bigint) => {
-    const eth = (window as any).ethereum;
-    if (!eth) return;
-    try {
-      const provider = new BrowserProvider(eth);
-      const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, provider);
-      const latestId: bigint = await contract.nextRoomId();
-      setNextRoomId(latestId);
-
-      // Build live leaderboard from recent rooms onchain
-      const total = Number(latestId > 1n ? latestId - 1n : 0n);
-      const startRoom = Math.max(1, total - 15);
-      const statsMap: Record<string, LeaderEntry> = {};
-
-      for (let r = startRoom; r <= total; r++) {
-        try {
-          const [m, d] = await Promise.all([
-            contract.getRoomMeta(BigInt(r)),
-            contract.getRoomStateDetails(BigInt(r)),
-          ]);
-          const rState = Number(m[6]);
-          if (rState === 3) {
-            const players: string[] = d[1];
-            const loserAddr: string = d[3].toLowerCase();
-            const survivorCount = BigInt(Math.max(1, players.length - 1));
-            const totalStaked = m[1] * (BigInt(players.length) + m[4]);
-            const share = totalStaked / survivorCount;
-
-            for (const p of players) {
-              const key = p.toLowerCase();
-              if (!statsMap[key]) {
-                statsMap[key] = { address: p, wins: 0, losses: 0, ethWon: 0n };
-              }
-              if (key === loserAddr) {
-                statsMap[key].losses += 1;
-              } else {
-                statsMap[key].wins += 1;
-                statsMap[key].ethWon += share;
-              }
-
-}
-}
-} catch {
-// Skip unreadable room
-}
-}
-const allAddresses = new Set<string>(Object.keys(statsMap));
-      if (account) allAddresses.add(account.toLowerCase());
-      if (idToLoad >= 1n && idToLoad < latestId) {
-        try {
-          const dNow = await contract.getRoomStateDetails(idToLoad);
-          for (const p of dNow[1]) allAddresses.add(p.toLowerCase());
-        } catch {}
-      }
-      const fetchedNames: Record<string, string> = {};
-      await Promise.all(
-        Array.from(allAddresses).map(async (addr) => {
-          try {
-            const onchainName: string = await contract.usernames(addr);
-            if (onchainName && onchainName.trim()) {
-              fetchedNames[addr] = onchainName.trim();
-            }
-          } catch {}
-        })
-      );
-      if (Object.keys(fetchedNames).length > 0) {
-        setNickMap((prev) => ({ ...prev, ...fetchedNames }));
-      }
-
-      const sortedLeaders = Object.values(statsMap).sort(
-(a, b) => b.wins - a.wins || Number(b.ethWon - a.ethWon)
+const explorerBase = "https://sepolia." + "etherscan.io/address/" + CONTRACT_ADDRESS;
+const faucetUrl = "https://cloud.google." + "com/application/web3/faucet/ethereum/sepolia";
+const displayName = (addr: string) => {
+if (!addr) return "Unknown";
+const saved = nickMap[addr.toLowerCase()];
+return saved && saved.trim() ? saved.trim() : getPersona(addr).name;
+};
+const handleToggleSfx = () => {
+const next = !sfxMuted;
+soundEngine.sfxMuted = next;
+setSfxMuted(next);
+};
+const handleToggleBgm = () => {
+const active = soundEngine.toggleBgm();
+setBgmOn(active);
+};
+const handleVolumeChange = (val: number) => {
+setVolume(val);
+soundEngine.volume = val / 100;
+};
+const handleEditNick = async () => {
+if (!account) return;
+const current = displayName(account);
+const next = window.prompt(
+"Set your onchain player name (max 20 chars, visible to everyone):",
+current
 );
-setLeaderboard(sortedLeaders);
-if (idToLoad < 1n || idToLoad >= latestId) {
-setRoom(null);
+if (next !== null && next.trim()) {
+const cleanName = next.trim().slice(0, 20);
+setBusy(true);
+try {
+const provider = new BrowserProvider((window as any).ethereum);
+const signer = await provider.getSigner();
+const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
+setStatusMsg("Saving onchain username " + cleanName + "...");
+const tx = await contract.setUsername(cleanName);
+await tx.wait();
+const updated = { ...nickMap, [account.toLowerCase()]: cleanName };
+setNickMap(updated);
+try {
+localStorage.setItem("hp_nicks", JSON.stringify(updated));
+} catch {}
+setStatusMsg("Username updated onchain to " + cleanName + "!");
+} catch (err: any) {
+setStatusMsg("Name update failed: " + (err?.reason || err?.message || String(err)));
+} finally {
+setBusy(false);
+}
+}
+};
+const initZama = useCallback(async () => {
+try {
+await initSDK();
+const instance = await createInstance({
+...SepoliaConfig,
+network: (window as any).ethereum,
+});
+setFheInstance(instance);
+setFheReady(true);
+} catch (err: any) {
+console.error("FHE init error:", err);
+setStatusMsg("FHE SDK init warning: " + (err?.message || String(err)));
+}
+}, []);
+const connectWallet = async () => {
+const eth = (window as any).ethereum;
+if (!eth) {
+setStatusMsg("MetaMask not detected. Please install a Web3 wallet.");
 return;
 }
-const [meta, details] = await Promise.all([
+try {
+const provider = new BrowserProvider(eth);
+const accounts = await provider.send("eth_requestAccounts", []);
+const network = await provider.getNetwork();
+if (Number(network.chainId) !== SEPOLIA_CHAIN_ID) {
+try {
+await eth.request({
+method: "wallet_switchEthereumChain",
+params: [{ chainId: "0xaa36a7" }],
+});
+} catch {
+setStatusMsg("Please switch your wallet network to Ethereum Sepolia.");
+return;
+}
+}
+setAccount(accounts[0]);
+setStatusMsg("Wallet connected. Initializing Zama FHEVM Relayer...");
+await initZama();
+setStatusMsg("Relayer online. Create a room or load an active match.");
+} catch (err: any) {
+setStatusMsg("Connection error: " + (err?.message || String(err)));
+}
+};
+const fetchRoomAndStats = useCallback(
+async (idToLoad: bigint) => {
+const eth = (window as any).ethereum;
+if (!eth) return;
+try {
+const provider = new BrowserProvider(eth);
+const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, provider);
+const latestId: bigint = await contract.nextRoomId();
+setNextRoomId(latestId);
+const total = Number(latestId > 1n ? latestId - 1n : 0n);
+const startRoom = Math.max(1, total - 15);
+const statsMap: Record<string, LeaderEntry> = {};
+for (let r = startRoom; r <= total; r++) {
+try {
+const [m, d] = await Promise.all([
+contract.getRoomMeta(BigInt(r)),
+contract.getRoomStateDetails(BigInt(r)),
+]);
+const rState = Number(m[6]);
+if (rState === 3) {
+const players: string[] = d[1];
+const loserAddr: string = d[3].toLowerCase();
+const survivorCount = BigInt(Math.max(1, players.length - 1));
+const totalStaked = m[1] * (BigInt(players.length) + m[4]);
+const share = totalStaked / survivorCount;
+for (const p of players) {
+const key = p.toLowerCase();
+if (!statsMap[key]) {
+statsMap[key] = { address: p, wins: 0, losses: 0, ethWon: 0n };
+}
+if (key === loserAddr) {
+statsMap[key].losses += 1;
+} else {
+statsMap[key].wins += 1;
+statsMap[key].ethWon += share;
+}
+}
+}
+} catch {}
+}
+const allAddresses = new Set(Object.keys(statsMap));
+if (account) allAddresses.add(account.toLowerCase());
+let currentRoomMeta: any = null;
+let currentRoomDetails: any = null;
+if (idToLoad >= 1n && idToLoad < latestId) {
+[currentRoomMeta, currentRoomDetails] = await Promise.all([
 contract.getRoomMeta(idToLoad),
 contract.getRoomStateDetails(idToLoad),
 ]);
+for (const p of currentRoomDetails[1]) {
+allAddresses.add(p.toLowerCase());
+}
+}
+const fetchedNames: Record<string, string> = {};
+await Promise.all(
+Array.from(allAddresses).map(async (addr) => {
+try {
+const onchainName: string = await contract.usernames(addr);
+if (onchainName && onchainName.trim()) {
+fetchedNames[addr] = onchainName.trim();
+}
+} catch {}
+})
+);
+if (Object.keys(fetchedNames).length > 0) {
+setNickMap((prev) => ({ ...prev, ...fetchedNames }));
+}
+const sortedLeaders = Object.values(statsMap).sort(
+(a, b) => b.wins - a.wins || Number(b.ethWon - a.ethWon)
+);
+setLeaderboard(sortedLeaders);
+if (!currentRoomMeta || !currentRoomDetails) {
+setRoom(null);
+return;
+}
 setRoom({
-        id: meta[0],
-        stakePerTurn: meta[1],
-        pot: meta[2],
-        maxPlayers: meta[3],
-        passCount: meta[4],
-        lastActionTime: meta[5],
-        state: Number(meta[6]),
-        creator: details[0],
-        players: details[1],
-        currentHolder: details[2],
-        loser: details[3],
-        pendingCheckHandle: details[4],
-        encryptedFuseHandle: details[5],
-      });
+id: currentRoomMeta[0],
+stakePerTurn: currentRoomMeta[1],
+pot: currentRoomMeta[2],
+maxPlayers: currentRoomMeta[3],
+passCount: currentRoomMeta[4],
+lastActionTime: currentRoomMeta[5],
+state: Number(currentRoomMeta[6]),
+creator: currentRoomDetails[0],
+players: currentRoomDetails[1],
+currentHolder: currentRoomDetails[2],
+loser: currentRoomDetails[3],
+pendingCheckHandle: currentRoomDetails[4],
+encryptedFuseHandle: currentRoomDetails[5],
+});
 } catch (err) {
 console.error("Fetch room error:", err);
 }
-}, []);
+},
+[account]
+);
 useEffect(() => {
 fetchRoomAndStats(activeRoomId);
 const timer = setInterval(() => fetchRoomAndStats(activeRoomId), 6000);
@@ -432,7 +412,11 @@ setStatusMsg("Generating encrypted random fuse onchain...");
 const expectedRoomId: bigint = await contract.nextRoomId();
 const tx = await contract.createRoom(stakeWei, maxP, { value: stakeWei });
 await tx.wait();
-playTone("tick", muted);
+soundEngine.playTick();
+if (!soundEngine.bgmPlaying) {
+const started = soundEngine.toggleBgm();
+setBgmOn(started);
+}
 setActiveRoomId(expectedRoomId);
 setRoomIdInput(expectedRoomId.toString());
 await fetchRoomAndStats(expectedRoomId);
@@ -455,7 +439,11 @@ const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
 setStatusMsg("Joining room and matching pot stake...");
 const tx = await contract.joinRoom(room.id, { value: room.stakePerTurn });
 await tx.wait();
-playTone("tick", muted);
+soundEngine.playTick();
+if (!soundEngine.bgmPlaying) {
+const started = soundEngine.toggleBgm();
+setBgmOn(started);
+}
 await fetchRoomAndStats(room.id);
 setStatusMsg("Joined Room #" + room.id.toString() + ".");
 } catch (err: any) {
@@ -474,7 +462,7 @@ const contract = new Contract(CONTRACT_ADDRESS, HOT_POTATO_ABI, signer);
 setStatusMsg("Starting round...");
 const tx = await contract.startGame(room.id);
 await tx.wait();
-playTone("tick", muted);
+soundEngine.playTick();
 await fetchRoomAndStats(room.id);
 setStatusMsg("Round active. Holder must pass the bomb before the fuse expires.");
 } catch (err: any) {
@@ -513,10 +501,10 @@ decryptRes.decryptionProof
 await resolveTx.wait();
 await fetchRoomAndStats(targetRoomId);
 if (isExploded) {
-playTone("boom", muted);
+soundEngine.playBoom();
 setStatusMsg("Detonated! Survivors automatically split the ETH pot.");
 } else {
-playTone("tick", muted);
+soundEngine.playTick();
 setStatusMsg("Safe pass! Bomb moved to the next player.");
 }
 };
@@ -576,75 +564,110 @@ h("span", { className: "brand-tag" }, "Zama FHEVM")
 h(
 "p",
 { className: "brand-sub" },
-"Pass-the-bomb onchain game with an encrypted random fuse."
+"Pass-the-bomb onchain game with an encrypted random fuse (up to 10 players)."
 )
 ),
 h(
-        "div",
-        { className: "pill-group" },
-        h(
-          "div",
-          { className: "nav-tabs" },
-          h(
-            "button",
-            {
-              className: viewTab === "arena" ? "nav-tab nav-tab-active" : "nav-tab",
-              onClick: () => setViewTab("arena"),
-            },
-            "Arena"
-          ),
-          h(
-            "button",
-            {
-              className: viewTab === "leaderboard" ? "nav-tab nav-tab-active" : "nav-tab",
-              onClick: () => setViewTab("leaderboard"),
-            },
-            "Leaderboard (" + leaderboard.length + ")"
-          )
-        ),
-        h(
-          "a",
-          {
-            href: faucetUrl,
-            target: "_blank",
-            rel: "noreferrer",
-            className: "faucet-link",
-          },
-          "Get Sepolia ETH ↗"
-        ),
-        h(
-          "button",
-          {
-            className: "btn btn-secondary",
-            style: { padding: "7px 12px", fontSize: 12 },
-            onClick: () => setMuted(!muted),
-          },
-          muted ? "Audio: Off" : "Audio: On"
-        ),
-        h(
-          "span",
-          { className: "status-pill" },
-          h("span", { className: fheReady ? "dot dot-green" : "dot dot-amber" }),
-          fheReady ? "Relayer Ready" : "Relayer Idle"
-        ),
-        account &&
-          h(
-            "button",
-            {
-              className: "btn btn-secondary",
-              style: { padding: "7px 12px", fontSize: 12 },
-              onClick: handleEditNick,
-              title: "Set custom player username",
-            },
-            "Edit Name"
-          ),
-        h(
-          "button",
-          { className: "btn", onClick: connectWallet },
-          account ? displayName(account) + " (" + shortAddr(account) + ")" : "Connect Wallet"
-        )
-      )
-    ),
+"div",
+{ className: "pill-group" },
+h(
+"div",
+{ className: "nav-tabs" },
+h(
+"button",
+{
+className: viewTab === "arena" ? "nav-tab nav-tab-active" : "nav-tab",
+onClick: () => setViewTab("arena"),
+},
+"Arena"
+),
+h(
+"button",
+{
+className:
+viewTab === "leaderboard" ? "nav-tab nav-tab-active" : "nav-tab",
+onClick: () => setViewTab("leaderboard"),
+},
+"Leaderboard (" + leaderboard.length + ")"
+)
+),
+h(
+"a",
+{
+href: faucetUrl,
+target: "_blank",
+rel: "noreferrer",
+className: "faucet-link",
+},
+"Get Sepolia ETH ↗"
+),
+h(
+"button",
+{
+className: "btn btn-secondary",
+style: { padding: "7px 11px", fontSize: 12 },
+onClick: handleToggleBgm,
+},
+bgmOn ? "Music: On" : "Music: Off"
+),
+h(
+"button",
+{
+className: "btn btn-secondary",
+style: { padding: "7px 11px", fontSize: 12 },
+onClick: handleToggleSfx,
+},
+sfxMuted ? "SFX: Off" : "SFX: On"
+),
+h(
+"div",
+{
+style: {
+display: "inline-flex",
+alignItems: "center",
+gap: 6,
+background: "#0f131c",
+border: "1px solid rgba(255,255,255,0.08)",
+borderRadius: 8,
+padding: "5px 9px",
+fontSize: 11,
+color: "#94a3b8",
+},
+},
+h("span", null, "Vol"),
+h("input", {
+type: "range",
+min: 0,
+max: 100,
+value: volume,
+onChange: (e: any) => handleVolumeChange(Number(e.target.value)),
+style: { width: 58, accentColor: "#facc15", cursor: "pointer" },
+})
+),
+h(
+"span",
+{ className: "status-pill" },
+h("span", { className: fheReady ? "dot dot-green" : "dot dot-amber" }),
+fheReady ? "Relayer Ready" : "Relayer Idle"
+),
+account &&
+h(
+"button",
+{
+className: "btn btn-secondary",
+style: { padding: "7px 11px", fontSize: 12 },
+disabled: busy,
+onClick: handleEditNick,
+},
+"Edit Name"
+),
+h(
+"button",
+{ className: "btn", onClick: connectWallet },
+account ? displayName(account) + " (" + shortAddr(account) + ")" : "Connect Wallet"
+)
+)
+),
 h(
 "div",
 { className: "rules-strip" },
@@ -656,7 +679,7 @@ h("div", { style: { fontWeight: 700, fontSize: 13 } }, "Encrypted Fuse RNG"),
 h(
 "div",
 { style: { fontSize: 12, color: "#94a3b8", marginTop: 4 } },
-"Need gas? Grab free Sepolia ETH from the faucet above. Contract picks 2-9 secret passes."
+"Need gas? Grab free Sepolia ETH from the faucet above. Contract encrypts a secret fuse onchain."
 )
 ),
 h(
@@ -678,7 +701,7 @@ h("div", { style: { fontWeight: 700, fontSize: 13 } }, "Survive the Blast"),
 h(
 "div",
 { style: { fontSize: 12, color: "#94a3b8", marginTop: 4 } },
-"When the fuse hits 0, the holder blows up and survivors split the pot."
+"When the fuse hits 0, the holder blows up and all survivors split the pot."
 )
 )
 ),
@@ -703,7 +726,10 @@ style: { color: "#38bdf8", fontSize: 12, textDecoration: "none" },
 shortAddr(CONTRACT_ADDRESS) + " ↗"
 )
 ),
-viewTab === "arena" && h("div", { className: "lobby-grid" },
+viewTab === "arena" &&
+h(
+"div",
+{ className: "lobby-grid" },
 h(
 "section",
 { className: "panel" },
@@ -821,7 +847,9 @@ room.maxPlayers.toString() +
 )
 )
 ),
-viewTab === "arena" ? (room ? h(
+viewTab === "arena" &&
+(room
+? h(
 "main",
 {
 className: room.state === 3 ? "panel shake-once" : "panel",
@@ -976,7 +1004,6 @@ h(
 "div",
 { className: "player-grid" },
 room.players.map((p) => {
-const persona = getPersona(p);
 const active =
 room.state !== 3 &&
 p.toLowerCase() === room.currentHolder.toLowerCase();
@@ -1073,13 +1100,40 @@ room.pendingCheckHandle
 "div",
 {
 className: "panel",
-style: { textAlign: "center", color: "#94a3b8", padding: "36px 20px", marginBottom: 22 },
+style: {
+textAlign: "center",
+color: "#94a3b8",
+padding: "36px 20px",
+marginBottom: 22,
 },
-"No room loaded. Create a new room above or load an existing Room ID to start.")) : null,
+},
+"No room loaded. Create a new room above or load an existing Room ID to start."
+)),
+viewTab === "leaderboard" &&
 h(
 "section",
 { className: "panel" },
-h("h2", { className: "panel-title" }, "Onchain Survivor Leaderboard (Sepolia)"),
+h(
+"div",
+{
+style: {
+display: "flex",
+justifyContent: "space-between",
+alignItems: "center",
+marginBottom: 14,
+},
+},
+h("h2", { className: "panel-title", style: { margin: 0 } }, "Onchain Survivor Leaderboard (Sepolia)"),
+h(
+"button",
+{
+className: "btn btn-secondary",
+style: { padding: "6px 12px", fontSize: 12 },
+onClick: () => setViewTab("arena"),
+},
+"Back to Arena"
+)
+),
 leaderboard.length > 0
 ? h(
 "table",
@@ -1091,7 +1145,7 @@ h(
 "tr",
 null,
 h("th", null, "Rank"),
-h("th", null, "Player"),
+h("th", null, "Player & Callsign"),
 h("th", null, "Rounds Survived"),
 h("th", null, "Blasted"),
 h("th", null, "Est. ETH Won")
@@ -1111,15 +1165,24 @@ null,
 h(
 "div",
 { style: { display: "flex", alignItems: "center", gap: 10 } },
-renderAvatar(entry.address, 26),
+renderAvatar(entry.address, 28),
 h(
-"span",
-{ style: { fontWeight: 600 } },
-displayName(entry.address) + " (" + shortAddr(entry.address) + ")"
+"div",
+null,
+h("div", { style: { fontWeight: 700 } }, displayName(entry.address)),
+h(
+"div",
+{ className: "mono", style: { fontSize: 11, color: "#94a3b8" } },
+shortAddr(entry.address)
+)
 )
 )
 ),
-h("td", { className: "mono", style: { color: "#10b981", fontWeight: 700 } }, entry.wins),
+h(
+"td",
+{ className: "mono", style: { color: "#10b981", fontWeight: 700 } },
+entry.wins
+),
 h("td", { className: "mono", style: { color: "#ef4444" } }, entry.losses),
 h("td", { className: "mono" }, formatEther(entry.ethWon) + " ETH")
 )
